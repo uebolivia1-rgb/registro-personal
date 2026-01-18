@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SISTEMA ESCOLAR 2026 - REGISTRO DE PERSONAL</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.17.5/xlsx.full.min.js"></script>
+    
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, addDoc, onSnapshot, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'ue-bolivia-2026';
+
+        let userAuthenticated = null;
+        window.db_personal = [];
+
+        // Detectamos si es administrador mediante la URL
+        const urlParams = new URLSearchParams(window.location.search);
+        const isAdmin = urlParams.get('admin') === 'true';
+
+        // Regla 3: Autenticación antes de cualquier consulta
+        const initAuth = async () => {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Error de conexión:", error);
+            }
+        };
+
+        onAuthStateChanged(auth, (user) => {
+            userAuthenticated = user;
+            if (user) {
+                escucharDatos();
+            }
+        });
+
+        // Regla 1 y 2: Rutas estrictas y sin filtros complejos
+        function escucharDatos() {
+            if (!userAuthenticated) return;
+            // Ruta pública para que todos puedan escribir y el admin leer
+            const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'personal');
+            
+            onSnapshot(colRef, (snapshot) => {
+                window.db_personal = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                // Ordenar localmente por apellido
+                window.db_personal.sort((a, b) => (a.paterno || "").localeCompare(b.paterno || ""));
+                
+                if (isAdmin) mostrarTablaAdmin();
+            }, (error) => {
+                console.error("Error al sincronizar datos:", error);
+            });
+        }
+
+        window.guardarPersonal = async () => {
+            if (!userAuthenticated) {
+                alert("Conectando con el servidor... Intente de nuevo.");
+                initAuth();
+                return;
+            }
+            
+            const btn = document.querySelector('.btn-save');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-sync fa-spin"></i> Procesando...';
+
+            const data = {
+                paterno: document.getElementById('paterno').value.trim().toUpperCase(),
+                materno: document.getElementById('materno').value.trim().toUpperCase(),
+                nombres: document.getElementById('nombres').value.trim().toUpperCase(),
+                cargo: document.getElementById('cargo').value,
+                ci: document.getElementById('ci').value,
+                ext: document.getElementById('ext').value,
+                tipo: document.getElementById('tipo').value,
+                fecha_nac: document.getElementById('fecha_nac').value,
+                edad: document.getElementById('edad').value,
+                telefono: document.getElementById('telefono').value,
+                correo: document.getElementById('correo').value.trim(),
+                fecha_registro: new Date().toISOString()
+            };
+
+            if (!data.paterno || !data.nombres || !data.cargo || !data.ci || !data.tipo) {
+                alert("⚠️ Por favor, llene todos los campos con (*).");
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-save"></i> Guardar mi Registro';
+                return;
+            }
+
+            const editId = document.getElementById('edit-id').value;
+            try {
+                if (editId) {
+                    await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'personal', editId), data);
+                    alert("✅ Registro actualizado.");
+                } else {
+                    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'personal'), data);
+                    alert("✅ ¡Datos enviados con éxito!");
+                }
+                limpiarFormulario();
+            } catch (e) {
+                alert("Error al guardar. Intente de nuevo.");
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-save"></i> Guardar mi Registro';
+            }
+        };
+
+        window.eliminarPersonal = async (id) => {
+            if (confirm("¿Eliminar este registro permanentemente?")) {
+                await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'personal', id));
+            }
+        };
+
+        window.editarPersonal = (id) => {
+            const p = window.db_personal.find(x => x.id === id);
+            if (!p) return;
+            document.getElementById('edit-id').value = p.id;
+            document.getElementById('paterno').value = p.paterno;
+            document.getElementById('materno').value = p.materno;
+            document.getElementById('nombres').value = p.nombres;
+            document.getElementById('cargo').value = p.cargo;
+            document.getElementById('ci').value = p.ci;
+            document.getElementById('ext').value = p.ext;
+            document.getElementById('tipo').value = p.tipo;
+            document.getElementById('fecha_nac').value = p.fecha_nac;
+            document.getElementById('edad').value = p.edad;
+            document.getElementById('telefono').value = p.telefono;
+            document.getElementById('correo').value = p.correo;
+            document.getElementById('btn-text').innerText = "Actualizar Registro";
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+
+        initAuth();
+
+        window.addEventListener('DOMContentLoaded', () => {
+            if (!isAdmin) {
+                document.getElementById('admin-section').style.display = 'none';
+                document.getElementById('admin-badge').style.display = 'none';
+            }
+        });
+    </script>
+
+    <style>
+        :root { --primary: #1e40af; --secondary: #1e3a8a; --bg: #f8fafc; --white: #ffffff; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); margin: 0; padding: 20px; color: #334155; }
+        .wrapper { max-width: 900px; margin: auto; background: var(--white); padding: 30px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        .header { border-bottom: 2px solid #e2e8f0; margin-bottom: 25px; padding-bottom: 15px; display: flex; justify-content: space-between; align-items: center; }
+        .header h1 { margin: 0; color: var(--primary); font-size: 1.5rem; text-transform: uppercase; }
+        .badge-admin { background: #d97706; color: white; padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: bold; }
+        
+        .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; }
+        .field { display: flex; flex-direction: column; }
+        .field label { font-weight: 600; font-size: 0.85rem; margin-bottom: 6px; color: var(--secondary); }
+        .field input, .field select { padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.95rem; transition: 0.3s; }
+        .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.1); outline: none; }
+        
+        .ci-row { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+        
+        .actions { margin-top: 30px; display: flex; flex-direction: column; align-items: center; gap: 15px; }
+        .btn-save { background: var(--primary); color: white; border: none; padding: 14px 40px; border-radius: 10px; font-weight: bold; cursor: pointer; font-size: 1rem; width: 100%; max-width: 350px; }
+        .btn-save:hover { background: var(--secondary); }
+        .btn-save:disabled { background: #94a3b8; }
+        
+        .admin-controls { display: flex; gap: 10px; width: 100%; justify-content: center; }
+        .btn-tool { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; padding: 8px 15px; border-radius: 8px; font-size: 0.85rem; cursor: pointer; font-weight: 600; }
+        .btn-tool:hover { background: #e2e8f0; }
+
+        .table-area { margin-top: 40px; overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; min-width: 600px; }
+        th { background: #f1f5f9; padding: 12px; text-align: left; border-bottom: 2px solid #e2e8f0; }
+        td { padding: 12px; border-bottom: 1px solid #f1f5f9; }
+        .btn-edit { color: var(--primary); background: none; border: none; cursor: pointer; margin-right: 10px; }
+        .btn-delete { color: #dc2626; background: none; border: none; cursor: pointer; }
+
+        @media (max-width: 600px) { .wrapper { padding: 15px; } .form-grid { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+
+<div class="wrapper">
+    <div class="header">
+        <div>
+            <h1>Registro Personal 2026</h1>
+            <small><i class="fas fa-map-marker-alt"></i> Yacuiba, Bolivia</small>
+        </div>
+        <span class="badge-admin" id="admin-badge">ADMINISTRADOR</span>
+    </div>
+
+    <div class="form-container">
+        <input type="hidden" id="edit-id">
+        <div class="form-grid">
+            <div class="field"><label>Apellido Paterno *</label><input type="text" id="paterno" placeholder="Escriba aquí..." oninput="this.value=this.value.toUpperCase()"></div>
+            <div class="field"><label>Apellido Materno</label><input type="text" id="materno" placeholder="Opcional" oninput="this.value=this.value.toUpperCase()"></div>
+            <div class="field"><label>Nombres *</label><input type="text" id="nombres" placeholder="Escriba sus nombres..." oninput="this.value=this.value.toUpperCase()"></div>
+            
+            <div class="field">
+                <label>Cargo / Sección *</label>
+                <select id="cargo">
+                    <option value="">-- Seleccionar --</option>
+                    <option value="ADMINISTRADORA">ADMINISTRADORA</option>
+                    <option value="DIRECTOR">DIRECTOR</option>
+                    <option value="1RA SECCIÓN">1RA SECCIÓN</option>
+                    <option value="2DA SECCIÓN">2DA SECCIÓN</option>
+                    <option value="PRIMERO “A”">PRIMERO “A”</option>
+                    <option value="SEGUNDO “A”">SEGUNDO “A”</option>
+                    <option value="TERCERO “A”">TERCERO “A”</option>
+                    <option value="CUARTO “A”">CUARTO “A”</option>
+                    <option value="QUINTO “A”">QUINTO “A”</option>
+                    <option value="SEXTO “A”">SEXTO “A”</option>
+                    <option value="RELIGIÓN">RELIGIÓN</option>
+                    <option value="ED. FISICA">ED. FISICA</option>
+                    <option value="INGLES">INGLES</option>
+                    <option value="MUSICA">MUSICA</option>
+                    <option value="SECRETARIA">SECRETARIA</option>
+                    <option value="PORTERA">PORTERA</option>
+                    <option value="REGENTE">REGENTE</option>
+                    <option value="AUXILIAR">AUXILIAR</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label>Cédula de Identidad *</label>
+                <div class="ci-row">
+                    <input type="number" id="ci" placeholder="CI">
+                    <select id="ext">
+                        <option value="TJ">TJ</option>
+                        <option value="SC">SC</option>
+                        <option value="LP">LP</option>
+                        <option value="CB">CB</option>
+                        <option value="OR">OR</option>
+                        <option value="PT">PT</option>
+                        <option value="CH">CH</option>
+                        <option value="BN">BN</option>
+                        <option value="PD">PD</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="field">
+                <label>Tipo de Personal *</label>
+                <select id="tipo">
+                    <option value="">-- Seleccionar --</option>
+                    <option value="DOCENTE">DOCENTE</option>
+                    <option value="ADMINISTRATIVO">ADMINISTRATIVO</option>
+                </select>
+            </div>
+
+            <div class="field"><label>Fecha de Nacimiento</label><input type="date" id="fecha_nac" onchange="calcularEdad()"></div>
+            <div class="field"><label>Edad</label><input type="number" id="edad" readonly style="background: #f1f5f9;"></div>
+            <div class="field"><label>Celular</label><input type="text" id="telefono" maxlength="8"></div>
+        </div>
+
+        <div class="actions">
+            <button class="btn-save" onclick="guardarPersonal()"><i class="fas fa-save"></i> <span id="btn-text">Guardar mi Registro</span></button>
+            
+            <div class="admin-controls" id="admin-section">
+                <button class="btn-tool" onclick="copiarLinkProfe()"><i class="fas fa-link"></i> Link para Profesores</button>
+                <button class="btn-tool" onclick="exportar()"><i class="fas fa-file-excel"></i> Exportar Datos</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="table-area" id="admin-table-area" style="display:none;">
+        <h2 style="font-size: 1.1rem; color: var(--secondary);">Registros en la Base de Datos</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Nombre Completo</th>
+                    <th>Cargo</th>
+                    <th>CI</th>
+                    <th>Celular</th>
+                    <th>Acciones</th>
+                </tr>
+            </thead>
+            <tbody id="tabla-body"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    function calcularEdad() {
+        const val = document.getElementById('fecha_nac').value;
+        if(val) {
+            const nac = new Date(val);
+            const hoy = new Date();
+            let edad = hoy.getFullYear() - nac.getFullYear();
+            if (hoy.getMonth() < nac.getMonth() || (hoy.getMonth() === nac.getMonth() && hoy.getDate() < nac.getDate())) edad--;
+            document.getElementById('edad').value = edad;
+        }
+    }
+
+    function mostrarTablaAdmin() {
+        const area = document.getElementById('admin-table-area');
+        const body = document.getElementById('tabla-body');
+        area.style.display = 'block';
+        body.innerHTML = "";
+        
+        if(window.db_personal.length === 0) {
+            body.innerHTML = "<tr><td colspan='5' style='text-align:center'>No hay datos.</td></tr>";
+            return;
+        }
+
+        window.db_personal.forEach(p => {
+            body.innerHTML += `<tr>
+                <td>${p.paterno} ${p.materno} ${p.nombres}</td>
+                <td><strong>${p.cargo}</strong></td>
+                <td>${p.ci}-${p.ext}</td>
+                <td>${p.telefono || '-'}</td>
+                <td>
+                    <button class="btn-edit" onclick="editarPersonal('${p.id}')"><i class="fas fa-edit"></i></button>
+                    <button class="btn-delete" onclick="eliminarPersonal('${p.id}')"><i class="fas fa-trash"></i></button>
+                </td>
+            </tr>`;
+        });
+    }
+
+    function copiarLinkProfe() {
+        let url = window.location.href.split('?')[0];
+        const el = document.createElement('input');
+        el.value = url;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+        alert("Link copiado para enviar a los profesores:\n" + url);
+    }
+
+    function exportar() {
+        const ws = XLSX.utils.json_to_sheet(window.db_personal);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Personal");
+        XLSX.writeFile(wb, "Reporte_Personal_2026.xlsx");
+    }
+
+    function limpiarFormulario() {
+        document.getElementById('edit-id').value = "";
+        ['paterno', 'materno', 'nombres', 'cargo', 'ci', 'tipo', 'fecha_nac', 'edad', 'telefono'].forEach(id => {
+            document.getElementById(id).value = "";
+        });
+        document.getElementById('btn-text').innerText = "Guardar mi Registro";
+    }
+</script>
+</body>
+</html>
